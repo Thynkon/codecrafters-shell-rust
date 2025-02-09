@@ -16,7 +16,7 @@ fn main() {
         let command = tokens.next().unwrap();
         let status: i32;
 
-        let builtins = Vec::from(["echo", "exit"]);
+        let builtins = Vec::from(["echo", "exit", "type"]);
 
         if command == "exit" {
             match tokens.next().unwrap().parse::<i32>() {
