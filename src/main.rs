@@ -16,6 +16,8 @@ fn main() {
         let command = tokens.next().unwrap();
         let status: i32;
 
+        let builtins = Vec::from(["echo", "exit"]);
+
         if command == "exit" {
             match tokens.next().unwrap().parse::<i32>() {
                 Ok(n) => {
@@ -33,6 +35,13 @@ fn main() {
             }
 
             println!();
+        } else if command == "type" {
+            let next_cmd = tokens.next().unwrap();
+            if builtins.contains(&next_cmd) {
+                println!("{} is a shell builtin", next_cmd);
+            } else {
+                println!("{}: not found", next_cmd);
+            }
         } else {
             println!("{}: command not found", input.trim());
         }
