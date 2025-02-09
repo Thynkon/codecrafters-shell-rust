@@ -27,6 +27,12 @@ fn main() {
                 }
             }
             std::process::exit(status);
+        } else if command == "echo" {
+            for arg in tokens {
+                print!("{} ", arg);
+            }
+
+            println!();
         } else {
             println!("{}: command not found", input.trim());
         }
