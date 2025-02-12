@@ -1,5 +1,6 @@
 #[allow(unused_imports)]
 use std::io::{self, Write};
+use std::{env, fs::exists, path::Path};
 
 fn main() {
     loop {
@@ -17,6 +18,8 @@ fn main() {
         let status: i32;
 
         let builtins = Vec::from(["echo", "exit", "type"]);
+        let path_env = env::var("PATH").unwrap();
+        let path_dirs = path_env.split(":");
 
         if command == "exit" {
             match tokens.next().unwrap().parse::<i32>() {
@@ -37,9 +40,25 @@ fn main() {
             println!();
         } else if command == "type" {
             let next_cmd = tokens.next().unwrap();
+            let mut exists = false;
+
             if builtins.contains(&next_cmd) {
                 println!("{} is a shell builtin", next_cmd);
-            } else {
+                continue;
+            }
+
+            for path in path_dirs {
+                let p = Path::new(path).join(next_cmd);
+                // println!("PATH: {:?}", p);
+                if p.exists() {
+                    let abs_path = p.canonicalize().unwrap_or(p.clone()); // Get absolute path or fallback to `p`
+                    exists = true;
+                    println!("{} is {}", next_cmd, abs_path.display());
+                    break;
+                }
+            }
+
+            if !exists {
                 println!("{}: not found", next_cmd);
             }
         } else {
