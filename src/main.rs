@@ -44,7 +44,7 @@ fn handle_type<'a, T>(mut tokens: T, path_dirs: Split<'_, &str>)
 where
     T: Iterator<Item = &'a str>,
 {
-    let builtins = Vec::from(["echo", "exit", "type"]);
+    let builtins = Vec::from(["echo", "exit", "type", "pwd"]);
     let next_cmd = tokens.next().unwrap();
     let exists = exist_in_path(next_cmd, path_dirs);
 
@@ -89,6 +89,9 @@ fn main() {
                 handle_echo(args);
             } else if cmd == "type" {
                 handle_type(args, path_dirs);
+            } else if cmd == "pwd" {
+                let current_dir = env::current_dir().unwrap();
+                println!("{}", current_dir.display());
             } else {
                 let exists = exist_in_path(cmd, path_dirs);
 
