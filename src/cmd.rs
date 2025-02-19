@@ -50,11 +50,16 @@ impl TryFrom<String> for Cmd {
                         return Err("No exit code provided".into());
                     }
 
-                    let original_dir = args.get(1).unwrap();
+                    let mut original_dir = args.get(1).unwrap().to_string();
                     let nb_of_parent_dir = original_dir.matches("../").count();
 
+                    if original_dir.starts_with("~") {
+                        let home_path = env::var("HOME").unwrap();
+                        original_dir = original_dir.replace("~", &home_path);
+                    }
+
                     if nb_of_parent_dir == 0 {
-                        return Ok(Cmd::Cd(original_dir.to_string()));
+                        return Ok(Cmd::Cd(original_dir));
                     }
 
                     let current_dir = current_dir();
