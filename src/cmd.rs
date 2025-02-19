@@ -46,11 +46,30 @@ impl TryFrom<String> for Cmd {
                 }
                 "pwd" => Ok(Cmd::Pwd()),
                 "cd" => {
-                    if let Some(dir) = args.get(1) {
-                        Ok(Cmd::Cd(dir.to_string()))
-                    } else {
-                        Err("No exit code provided".into())
+                    if args.get(1).is_none() {
+                        return Err("No exit code provided".into());
                     }
+
+                    let original_dir = args.get(1).unwrap();
+                    let nb_of_parent_dir = original_dir.matches("../").count();
+
+                    if nb_of_parent_dir == 0 {
+                        return Ok(Cmd::Cd(original_dir.to_string()));
+                    }
+
+                    let current_dir = current_dir();
+                    let splited_current_dir: Vec<String> =
+                        current_dir.split("/").map(String::from).collect();
+
+                    let splited_original_dir: Vec<String> =
+                        original_dir.split("/").map(String::from).collect();
+
+                    let mut new_path = splited_current_dir
+                        [..(splited_current_dir.len() - nb_of_parent_dir)]
+                        .to_vec();
+                    new_path.extend_from_slice(&splited_original_dir[(nb_of_parent_dir)..]);
+
+                    Ok(Cmd::Cd(new_path.join("/")))
                 }
                 _ => {
                     if let Some(cmd) = args.first() {
@@ -156,4 +175,8 @@ fn exist_in_path(cmd: &str) -> Option<String> {
 fn directory_exists(path: &str) -> bool {
     let p = Path::new(path);
     p.exists()
+}
+
+fn current_dir() -> String {
+    env::current_dir().unwrap().display().to_string()
 }
