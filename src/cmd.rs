@@ -1,0 +1,135 @@
+use std::error::Error;
+use std::process::Command;
+use std::{env, path::Path};
+
+#[derive()]
+pub enum Cmd {
+    Exit(i32),
+    Echo(Vec<String>),
+    Type(String),
+    Pwd(),
+    NotBuiltin(String, Vec<String>),
+}
+
+impl TryFrom<String> for Cmd {
+    type Error = Box<dyn Error>;
+
+    fn try_from(s: String) -> Result<Self, Self::Error> {
+        let args: Vec<String> = s.split_whitespace().map(String::from).collect();
+
+        if let Some(cmd) = args.first() {
+            match cmd.as_str() {
+                "exit" => {
+                    if let Some(code_str) = args.get(1) {
+                        match code_str.parse::<i32>() {
+                            Ok(code) => Ok(Cmd::Exit(code)),
+                            Err(_) => Err("Invalid exit code".into()),
+                        }
+                    } else {
+                        Err("No exit code provided".into())
+                    }
+                }
+                "echo" => {
+                    if args.get(1).is_some() {
+                        Ok(Cmd::Echo(args[1..].to_vec()))
+                    } else {
+                        Err("No exit code provided".into())
+                    }
+                }
+                "type" => {
+                    if let Some(cmd) = args.get(1) {
+                        Ok(Cmd::Type(cmd.to_string()))
+                    } else {
+                        Err("No exit code provided".into())
+                    }
+                }
+                "pwd" => Ok(Cmd::Pwd()),
+                _ => {
+                    if let Some(cmd) = args.first() {
+                        Ok(Cmd::NotBuiltin(cmd.to_string(), args[1..].to_vec()))
+                    } else {
+                        Err("No exit code provided".into())
+                    }
+                }
+            }
+        } else {
+            Err("Empty string!".into())
+        }
+    }
+}
+
+impl Cmd {
+    pub fn execute(self) -> Result<(), Box<dyn Error>> {
+        match self {
+            Cmd::Exit(code) => {
+                std::process::exit(code);
+            }
+            Cmd::Echo(items) => {
+                for arg in items {
+                    print!("{} ", arg);
+                }
+
+                println!();
+                Ok(())
+            }
+            Cmd::Type(cmd) => {
+                let builtins = Vec::from(["echo", "exit", "type", "pwd"]);
+
+                if builtins.contains(&cmd.as_str()) {
+                    println!("{} is a shell builtin", cmd);
+                    return Ok(());
+                }
+
+                let exists = exist_in_path(&cmd);
+                match exists {
+                    Some(path) => {
+                        println!(
+                            "{} is {}",
+                            &cmd,
+                            Path::new(&path).join(&cmd).to_str().unwrap()
+                        );
+                        Ok(())
+                    }
+                    None => Err(format!("{}: not found", cmd).into()),
+                }
+            }
+            Cmd::Pwd() => {
+                let current_dir = env::current_dir().unwrap();
+                println!("{}", current_dir.display());
+                Ok(())
+            }
+            Cmd::NotBuiltin(cmd, args) => {
+                let exists = exist_in_path(&cmd);
+                let dir = match exists {
+                    Some(p) => p,
+                    None => {
+                        return Err(format!("{}: not found", cmd).into());
+                    }
+                };
+
+                let output = Command::new(cmd)
+                    .args(args)
+                    .current_dir(dir)
+                    .output()
+                    .expect("Failed to execute command");
+
+                print!("{}", String::from_utf8(output.stdout).unwrap());
+                Ok(())
+            }
+        }
+    }
+}
+
+fn exist_in_path(cmd: &str) -> Option<String> {
+    let path_env = env::var("PATH").unwrap();
+    let path_dirs = path_env.split(":");
+
+    for path in path_dirs {
+        let p = Path::new(path).join(cmd);
+        if p.exists() {
+            return Some(path.to_string());
+        }
+    }
+
+    None
+}
