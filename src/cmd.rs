@@ -8,6 +8,7 @@ pub enum Cmd {
     Echo(Vec<String>),
     Type(String),
     Pwd(),
+    Cd(String),
     NotBuiltin(String, Vec<String>),
 }
 
@@ -44,6 +45,13 @@ impl TryFrom<String> for Cmd {
                     }
                 }
                 "pwd" => Ok(Cmd::Pwd()),
+                "cd" => {
+                    if let Some(dir) = args.get(1) {
+                        Ok(Cmd::Cd(dir.to_string()))
+                    } else {
+                        Err("No exit code provided".into())
+                    }
+                }
                 _ => {
                     if let Some(cmd) = args.first() {
                         Ok(Cmd::NotBuiltin(cmd.to_string(), args[1..].to_vec()))
@@ -98,6 +106,17 @@ impl Cmd {
                 println!("{}", current_dir.display());
                 Ok(())
             }
+            Cmd::Cd(dir) => {
+                if !directory_exists(&dir) {
+                    return Err(format!("{}: {}: No such file or directory", "cd", dir).into());
+                }
+
+                if let Err(msg) = env::set_current_dir(dir) {
+                    return Err(Box::new(msg));
+                }
+
+                Ok(())
+            }
             Cmd::NotBuiltin(cmd, args) => {
                 let exists = exist_in_path(&cmd);
                 let dir = match exists {
@@ -132,4 +151,9 @@ fn exist_in_path(cmd: &str) -> Option<String> {
     }
 
     None
+}
+
+fn directory_exists(path: &str) -> bool {
+    let p = Path::new(path);
+    p.exists()
 }
