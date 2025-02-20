@@ -12,80 +12,140 @@ pub enum Cmd {
     NotBuiltin(String, Vec<String>),
 }
 
+static BUILTINS: [&str; 5] = ["echo", "exit", "type", "pwd", "cd"];
+
+fn exist_in_path(cmd: &str) -> Option<String> {
+    let path_env = env::var("PATH").unwrap();
+    let path_dirs = path_env.split(":");
+
+    for path in path_dirs {
+        let p = Path::new(path).join(cmd);
+        if p.exists() {
+            return Some(path.to_string());
+        }
+    }
+
+    None
+}
+
+fn directory_exists(path: &str) -> bool {
+    let p = Path::new(path);
+    p.exists()
+}
+
+fn current_dir() -> String {
+    env::current_dir().unwrap().display().to_string()
+}
+
+fn handle_single_quotes(cmd_args: String) -> Option<Vec<String>> {
+    let mut chars = cmd_args.chars().peekable();
+    let mut parsed_args: Vec<String> = vec![];
+    let mut buffer = String::new();
+    let mut last_quotation = false;
+    let mut nb_quotation_marks = 0;
+
+    while let Some(c) = chars.next() {
+        if last_quotation {
+            nb_quotation_marks -= 1;
+            last_quotation = false;
+        }
+
+        if c == '\'' {
+            nb_quotation_marks += 1;
+            if let Some(next_c) = chars.peek() {
+                if *next_c == '\'' {
+                    nb_quotation_marks -= 1;
+                    last_quotation = true;
+                    continue;
+                }
+            } else if nb_quotation_marks == 2 {
+                parsed_args.push(buffer.clone());
+                buffer.clear();
+                nb_quotation_marks = 0;
+            }
+            continue;
+        }
+
+        if nb_quotation_marks < 2 {
+            buffer.push(c);
+        } else if !buffer.is_empty() {
+            parsed_args.push(buffer.clone());
+            buffer.clear();
+            last_quotation = false;
+            nb_quotation_marks = 0;
+        }
+    }
+
+    Some(parsed_args)
+}
+
 impl TryFrom<String> for Cmd {
     type Error = Box<dyn Error>;
 
     fn try_from(s: String) -> Result<Self, Self::Error> {
         let args: Vec<String> = s.split_whitespace().map(String::from).collect();
+        let single_args_cmds = ["pwd"];
+        let cmd = args.first().unwrap();
 
-        if let Some(cmd) = args.first() {
-            match cmd.as_str() {
-                "exit" => {
-                    if let Some(code_str) = args.get(1) {
-                        match code_str.parse::<i32>() {
-                            Ok(code) => Ok(Cmd::Exit(code)),
-                            Err(_) => Err("Invalid exit code".into()),
-                        }
-                    } else {
-                        Err("No exit code provided".into())
-                    }
-                }
-                "echo" => {
-                    if args.get(1).is_some() {
-                        Ok(Cmd::Echo(args[1..].to_vec()))
-                    } else {
-                        Err("No exit code provided".into())
-                    }
-                }
-                "type" => {
-                    if let Some(cmd) = args.get(1) {
-                        Ok(Cmd::Type(cmd.to_string()))
-                    } else {
-                        Err("No exit code provided".into())
-                    }
-                }
-                "pwd" => Ok(Cmd::Pwd()),
-                "cd" => {
-                    if args.get(1).is_none() {
-                        return Err("No exit code provided".into());
-                    }
+        // TODO: check length
 
-                    let mut original_dir = args.get(1).unwrap().to_string();
-                    let nb_of_parent_dir = original_dir.matches("../").count();
-
-                    if original_dir.starts_with("~") {
-                        let home_path = env::var("HOME").unwrap();
-                        original_dir = original_dir.replace("~", &home_path);
-                    }
-
-                    if nb_of_parent_dir == 0 {
-                        return Ok(Cmd::Cd(original_dir));
-                    }
-
-                    let current_dir = current_dir();
-                    let splited_current_dir: Vec<String> =
-                        current_dir.split("/").map(String::from).collect();
-
-                    let splited_original_dir: Vec<String> =
-                        original_dir.split("/").map(String::from).collect();
-
-                    let mut new_path = splited_current_dir
-                        [..(splited_current_dir.len() - nb_of_parent_dir)]
-                        .to_vec();
-                    new_path.extend_from_slice(&splited_original_dir[(nb_of_parent_dir)..]);
-
-                    Ok(Cmd::Cd(new_path.join("/")))
-                }
-                _ => {
-                    if let Some(cmd) = args.first() {
-                        Ok(Cmd::NotBuiltin(cmd.to_string(), args[1..].to_vec()))
-                    } else {
-                        Err("No exit code provided".into())
-                    }
-                }
+        if BUILTINS.contains(&cmd.as_str()) {
+            if single_args_cmds.contains(&cmd.as_str()) && cmd.as_str() == "pwd" {
+                return Ok(Cmd::Pwd());
             }
+
+            if args.get(1).is_none() {
+                return Err("Missing arguments".into());
+            }
+        }
+
+        let nb_of_quotation_marks = s.matches("'").count();
+        let cmd_args = s
+            .replace(args.first().unwrap(), "")
+            .trim_start()
+            .to_string();
+
+        let mut parsed_args: Vec<String> = vec![];
+        if nb_of_quotation_marks != 0 && nb_of_quotation_marks % 2 == 0 {
+            parsed_args = handle_single_quotes(cmd_args).unwrap();
         } else {
-            Err("Empty string!".into())
+            parsed_args = args[1..].to_vec();
+        }
+
+        match cmd.as_str() {
+            "exit" => match args.get(1).unwrap().parse::<i32>() {
+                Ok(code) => Ok(Cmd::Exit(code)),
+                Err(_) => Err("Invalid exit code".into()),
+            },
+            "echo" => Ok(Cmd::Echo(parsed_args)),
+            "type" => Ok(Cmd::Type(args.get(1).unwrap().to_string())),
+            "cd" => {
+                let mut original_dir = args.get(1).unwrap().to_string();
+                let nb_of_parent_dir = original_dir.matches("../").count();
+
+                if original_dir.starts_with("~") {
+                    let home_path = env::var("HOME").unwrap();
+                    original_dir = original_dir.replace("~", &home_path);
+                }
+
+                if nb_of_parent_dir == 0 {
+                    return Ok(Cmd::Cd(original_dir));
+                }
+
+                let current_dir = current_dir();
+                let splited_current_dir: Vec<String> =
+                    current_dir.split("/").map(String::from).collect();
+
+                let splited_original_dir: Vec<String> =
+                    original_dir.split("/").map(String::from).collect();
+
+                let mut new_path =
+                    splited_current_dir[..(splited_current_dir.len() - nb_of_parent_dir)].to_vec();
+                new_path.extend_from_slice(&splited_original_dir[(nb_of_parent_dir)..]);
+
+                Ok(Cmd::Cd(new_path.join("/")))
+            }
+            _ => Ok(Cmd::NotBuiltin(cmd.to_string(), parsed_args)),
         }
     }
 }
@@ -105,9 +165,7 @@ impl Cmd {
                 Ok(())
             }
             Cmd::Type(cmd) => {
-                let builtins = Vec::from(["echo", "exit", "type", "pwd"]);
-
-                if builtins.contains(&cmd.as_str()) {
+                if BUILTINS.contains(&cmd.as_str()) {
                     println!("{} is a shell builtin", cmd);
                     return Ok(());
                 }
@@ -161,27 +219,4 @@ impl Cmd {
             }
         }
     }
-}
-
-fn exist_in_path(cmd: &str) -> Option<String> {
-    let path_env = env::var("PATH").unwrap();
-    let path_dirs = path_env.split(":");
-
-    for path in path_dirs {
-        let p = Path::new(path).join(cmd);
-        if p.exists() {
-            return Some(path.to_string());
-        }
-    }
-
-    None
-}
-
-fn directory_exists(path: &str) -> bool {
-    let p = Path::new(path);
-    p.exists()
-}
-
-fn current_dir() -> String {
-    env::current_dir().unwrap().display().to_string()
 }
