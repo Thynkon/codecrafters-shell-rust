@@ -1,6 +1,9 @@
+use crate::os;
+
+use std::env;
 use std::error::Error;
+use std::path::Path;
 use std::process::Command;
-use std::{env, path::Path};
 
 #[derive()]
 pub enum Cmd {
@@ -14,113 +17,146 @@ pub enum Cmd {
 
 static BUILTINS: [&str; 5] = ["echo", "exit", "type", "pwd", "cd"];
 
-fn exist_in_path(cmd: &str) -> Option<String> {
-    let path_env = env::var("PATH").unwrap();
-    let path_dirs = path_env.split(":");
+enum Quote {
+    Single,
+    Double,
+}
 
-    for path in path_dirs {
-        let p = Path::new(path).join(cmd);
-        if p.exists() {
-            return Some(path.to_string());
-        }
+struct QuoteChar {
+    typ: Quote,
+    value: char,
+}
+
+impl QuoteChar {
+    pub fn is_quote(c: char) -> bool {
+        c == '\'' || c == '"'
     }
 
-    None
-}
-
-fn directory_exists(path: &str) -> bool {
-    let p = Path::new(path);
-    p.exists()
-}
-
-fn current_dir() -> String {
-    env::current_dir().unwrap().display().to_string()
-}
-
-fn handle_single_quotes(cmd_args: String) -> Option<Vec<String>> {
-    let mut chars = cmd_args.chars().peekable();
-    let mut parsed_args: Vec<String> = vec![];
-    let mut buffer = String::new();
-    let mut last_quotation = false;
-    let mut nb_quotation_marks = 0;
-
-    while let Some(c) = chars.next() {
-        if last_quotation {
-            nb_quotation_marks -= 1;
-            last_quotation = false;
+    pub fn get_type(c: char) -> Option<Quote> {
+        if !QuoteChar::is_quote(c) {
+            return None;
         }
 
         if c == '\'' {
-            nb_quotation_marks += 1;
-            if let Some(next_c) = chars.peek() {
-                if *next_c == '\'' {
-                    nb_quotation_marks -= 1;
-                    last_quotation = true;
-                    continue;
-                }
-            } else if nb_quotation_marks == 2 {
-                parsed_args.push(buffer.clone());
-                buffer.clear();
-                nb_quotation_marks = 0;
-            }
-            continue;
-        }
-
-        if nb_quotation_marks < 2 {
-            buffer.push(c);
-        } else if !buffer.is_empty() {
-            parsed_args.push(buffer.clone());
-            buffer.clear();
-            last_quotation = false;
-            nb_quotation_marks = 0;
+            Some(Quote::Single)
+        } else {
+            Some(Quote::Double)
         }
     }
 
-    Some(parsed_args)
+    pub fn handle(self, cmd_args: String) -> Result<Vec<String>, Box<dyn Error>> {
+        let mut chars = cmd_args.chars().peekable();
+        let mut parsed_args: Vec<String> = vec![];
+        let mut buffer = String::new();
+        let mut last_quotation = false;
+        let mut nb_quotation_marks: u32 = 0;
+
+        while let Some(c) = chars.next() {
+            if last_quotation {
+                nb_quotation_marks -= 1;
+                last_quotation = false;
+            }
+
+            if c == self.value {
+                nb_quotation_marks += 1;
+                if let Some(next_c) = chars.peek() {
+                    if *next_c == self.value {
+                        nb_quotation_marks -= 1;
+                        last_quotation = true;
+                        continue;
+                    }
+                } else if nb_quotation_marks == 2 {
+                    // nothing left and end of string with quotes
+                    parsed_args.push(buffer.clone());
+                    buffer.clear();
+                    nb_quotation_marks = 0;
+                }
+                continue;
+            }
+
+            if nb_quotation_marks == 1 {
+                buffer.push(c);
+            } else if !buffer.is_empty() {
+                parsed_args.push(buffer.clone());
+                buffer.clear();
+                last_quotation = false;
+                nb_quotation_marks = 0;
+            }
+        }
+
+        Ok(parsed_args)
+    }
+}
+
+struct TokenParser {
+    line: String,
+    tokens: Vec<String>,
+    cmd: String,
+}
+
+impl TokenParser {
+    pub fn parse(line: String) -> Result<Self, Box<dyn Error>> {
+        let mut tokens: Vec<String> = {
+            let this = &line;
+            this.trim_start_matches(|c: char| c.is_whitespace())
+        }
+        .split_whitespace()
+        .map(String::from)
+        .collect();
+        let nb_of_quotation_marks = line.matches("'").count();
+        let nb_of_double_quotation_marks = line.matches("\"").count();
+        let cmd_args = line
+            .replace(tokens.first().unwrap(), "")
+            .trim_start()
+            .to_string();
+        let cmd = tokens.first().unwrap().to_string();
+
+        if nb_of_quotation_marks != 0 && nb_of_quotation_marks % 2 == 0 {
+            let q_char = QuoteChar {
+                typ: Quote::Single,
+                value: '\'',
+            };
+            tokens = q_char.handle(cmd_args)?;
+        } else if nb_of_double_quotation_marks != 0 && nb_of_double_quotation_marks % 2 == 0 {
+            let q_char = QuoteChar {
+                typ: Quote::Double,
+                value: '"',
+            };
+            tokens = q_char.handle(cmd_args)?;
+        } else {
+            tokens = tokens[1..].to_vec();
+        }
+
+        Ok(TokenParser { line, tokens, cmd })
+    }
 }
 
 impl TryFrom<String> for Cmd {
     type Error = Box<dyn Error>;
 
     fn try_from(s: String) -> Result<Self, Self::Error> {
-        let args: Vec<String> = s.split_whitespace().map(String::from).collect();
+        let parser = TokenParser::parse(s)?;
         let single_args_cmds = ["pwd"];
-        let cmd = args.first().unwrap();
 
-        // TODO: check length
-
-        if BUILTINS.contains(&cmd.as_str()) {
-            if single_args_cmds.contains(&cmd.as_str()) && cmd.as_str() == "pwd" {
+        if BUILTINS.contains(&parser.cmd.as_str()) {
+            if single_args_cmds.contains(&parser.cmd.as_str()) && parser.cmd.as_str() == "pwd" {
                 return Ok(Cmd::Pwd());
             }
 
-            if args.get(1).is_none() {
+            if parser.tokens.is_empty() {
                 return Err("Missing arguments".into());
             }
         }
 
-        let nb_of_quotation_marks = s.matches("'").count();
-        let cmd_args = s
-            .replace(args.first().unwrap(), "")
-            .trim_start()
-            .to_string();
-
-        let mut parsed_args: Vec<String> = vec![];
-        if nb_of_quotation_marks != 0 && nb_of_quotation_marks % 2 == 0 {
-            parsed_args = handle_single_quotes(cmd_args).unwrap();
-        } else {
-            parsed_args = args[1..].to_vec();
-        }
-
-        match cmd.as_str() {
-            "exit" => match args.get(1).unwrap().parse::<i32>() {
+        match parser.cmd.as_str() {
+            "exit" => match parser.tokens.first().unwrap().parse::<i32>() {
                 Ok(code) => Ok(Cmd::Exit(code)),
                 Err(_) => Err("Invalid exit code".into()),
             },
-            "echo" => Ok(Cmd::Echo(parsed_args)),
-            "type" => Ok(Cmd::Type(args.get(1).unwrap().to_string())),
+            "echo" => Ok(Cmd::Echo(parser.tokens)),
+            "type" => Ok(Cmd::Type(parser.tokens.first().unwrap().to_string())),
             "cd" => {
-                let mut original_dir = args.get(1).unwrap().to_string();
+                let mut original_dir = parser.tokens.first().unwrap().to_string();
                 let nb_of_parent_dir = original_dir.matches("../").count();
 
                 if original_dir.starts_with("~") {
@@ -132,7 +168,7 @@ impl TryFrom<String> for Cmd {
                     return Ok(Cmd::Cd(original_dir));
                 }
 
-                let current_dir = current_dir();
+                let current_dir = os::current_dir();
                 let splited_current_dir: Vec<String> =
                     current_dir.split("/").map(String::from).collect();
 
@@ -145,7 +181,7 @@ impl TryFrom<String> for Cmd {
 
                 Ok(Cmd::Cd(new_path.join("/")))
             }
-            _ => Ok(Cmd::NotBuiltin(cmd.to_string(), parsed_args)),
+            _ => Ok(Cmd::NotBuiltin(parser.cmd.to_string(), parser.tokens)),
         }
     }
 }
@@ -170,7 +206,7 @@ impl Cmd {
                     return Ok(());
                 }
 
-                let exists = exist_in_path(&cmd);
+                let exists = os::exist_in_path(&cmd);
                 match exists {
                     Some(path) => {
                         println!(
@@ -189,7 +225,7 @@ impl Cmd {
                 Ok(())
             }
             Cmd::Cd(dir) => {
-                if !directory_exists(&dir) {
+                if !os::directory_exists(&dir) {
                     return Err(format!("{}: {}: No such file or directory", "cd", dir).into());
                 }
 
@@ -200,7 +236,7 @@ impl Cmd {
                 Ok(())
             }
             Cmd::NotBuiltin(cmd, args) => {
-                let exists = exist_in_path(&cmd);
+                let exists = os::exist_in_path(&cmd);
                 let dir = match exists {
                     Some(p) => p,
                     None => {

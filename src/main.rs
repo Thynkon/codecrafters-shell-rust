@@ -1,5 +1,6 @@
 mod cmd;
 use cmd::Cmd;
+pub mod os;
 
 use std::io::{self, Write};
 
